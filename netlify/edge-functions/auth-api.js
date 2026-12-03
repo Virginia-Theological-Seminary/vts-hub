@@ -303,6 +303,10 @@ async function handleLogin(request, context) {
       ok: true,
       user: publicIdentity(session.payload),
       next: safeNextPath(parsed.body.next, "/"),
+      /* Present only when this sign-in established one, for an account
+         that had none. The page shows it once; it is never returned
+         again. Absent on every ordinary sign-in. */
+      recoveryCode: result.recoveryCode || undefined,
     },
     { cookies: session.cookies }
   );

@@ -402,7 +402,33 @@ export const developmentAuth = {
       }
     }
 
-    return { ok: true, user: publicUser(user) };
+    /* An account with no recovery code cannot reset its password, and
+       its holder only finds that out when they have already forgotten
+       the password — at which point there is nothing they can do about
+       it. Accounts made before recovery codes existed are all in that
+       position, and so is anyone an administrator created by hand.
+
+       Signing in proves ownership exactly as well as a recovery code
+       does, so this is the moment to establish one. The account heals
+       itself the first time its holder signs in, and the dead end
+       stops existing rather than being explained.
+
+       Returned here and nowhere else: the page shows it once, and the
+       server keeps only the hash. */
+    let recoveryCode = null;
+    if (!user.recoveryCodeHash) {
+      const fresh = generateRecoveryCode();
+      try {
+        await updateUser(user.email, { recoveryCodeHash: await hashRecoveryCode(fresh) });
+        recoveryCode = fresh;
+      } catch (err) {
+        /* A valid sign-in is not worth failing over this; the next one
+           tries again. */
+        console.error("[vts-auth] could not issue a recovery code at sign-in", err);
+      }
+    }
+
+    return { ok: true, user: publicUser(user), recoveryCode };
   },
 
   /* ---------------- email verification ---------------- */

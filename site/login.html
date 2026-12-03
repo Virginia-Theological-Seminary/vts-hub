@@ -25,6 +25,33 @@
 
   <p class="auth-alert" id="form-alert" role="alert" hidden></p>
 
+  <!-- Shown only when this sign-in established a recovery code for an
+       account that had none — an account made before recovery codes
+       existed, or one an administrator created. Shown once. -->
+  <div id="recovery" hidden>
+    <p class="auth-alert is-success" role="status">
+      You're signed in.
+    </p>
+
+    <h2 class="recovery-heading">Save your recovery code</h2>
+    <p class="recovery-why">
+      Your account didn't have one. This is the only way to reset your
+      password if you forget it &mdash; write it down or save it somewhere
+      safe. It will not be shown again.
+    </p>
+
+    <p class="recovery-code" id="recovery-code" tabindex="0"
+       aria-label="Your recovery code"></p>
+
+    <button class="btn-quiet recovery-copy" id="recovery-copy" type="button">
+      Copy code
+    </button>
+
+    <a class="btn-primary" id="recovery-continue" href="/">
+      I've saved it &mdash; continue
+    </a>
+  </div>
+
   <!-- Offered only after a correct password on an unconfirmed account. -->
   <p class="auth-resend" id="resend" hidden>
     <button class="btn-link" id="resend-btn" type="button">Send the confirmation link again</button>
