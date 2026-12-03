@@ -1504,6 +1504,126 @@ adminSection: {
   check("signing out ends administration too", afterOut.status === 401, afterOut.status);
 }
 
+/* ================= NO ACCOUNT IS LEFT UNABLE TO RESET ================= */
+section("An account with no recovery code heals itself");
+
+{
+  /* The bug this closes: an account created before recovery codes
+     existed had no hash to compare against, so EVERY reset attempt was
+     refused as an invalid code. The holder could not tell the
+     difference between mistyping and being in a position where no code
+     would ever work, and there was nothing they could do about it —
+     they only discover it after forgetting the password.
+
+     Signing in proves ownership exactly as well as a code does, so the
+     code is established then, and the dead end stops existing. */
+  const LIB3 = new URL("./netlify/edge-functions/lib/", import.meta.url);
+  const store = await import(new URL("user-store.js", LIB3));
+  const { hashPassword } = await import(new URL("password.js", LIB3));
+  const { developmentAuth: auth } = await import(
+    new URL("providers/development-auth.js", LIB3)
+  );
+
+  const stuck = at("no.code.yet");
+  await store.createUser({
+    email: stuck, passwordHash: await hashPassword(strong),
+    firstName: "No", lastName: "Code", role: "student", emailVerifiedAt: Date.now(),
+  });
+  check("an account can exist with no recovery code",
+    !(await store.findUserByEmail(stuck)).recoveryCodeHash);
+
+  /* What used to happen, and must not any more. */
+  const doomed = await auth.resetPassword({
+    email: stuck, recoveryCode: "VTSH-ABCD-EFGH-JKMN-PQRS",
+    password: "An0ther!Pass2", confirmPassword: "An0ther!Pass2",
+  });
+  check("before signing in, no code can reset it",
+    doomed.ok === false && doomed.code === "RESET_INVALID", doomed.code);
+
+  const first = await auth.signIn({ email: stuck, password: strong });
+  check("signing in works as it always did", first.ok === true, first.code || "");
+  check("...and now hands back a recovery code",
+    /^VTSH(-[A-Z0-9]{4}){4}$/.test(first.recoveryCode || ""), String(first.recoveryCode));
+
+  const rescued = await auth.resetPassword({
+    email: stuck, recoveryCode: first.recoveryCode,
+    password: "An0ther!Pass2", confirmPassword: "An0ther!Pass2",
+  });
+  check("that code resets the password", rescued.ok === true, rescued.code || "");
+  check("and the new password works",
+    (await auth.signIn({ email: stuck, password: "An0ther!Pass2" })).ok === true);
+
+  /* Once, not every time — otherwise every sign-in would invalidate the
+     code the holder had already written down. */
+  const again = at("issued.once");
+  await store.createUser({
+    email: again, passwordHash: await hashPassword(strong),
+    firstName: "On", lastName: "Ce", role: "student", emailVerifiedAt: Date.now(),
+  });
+  const one = await auth.signIn({ email: again, password: strong });
+  const two = await auth.signIn({ email: again, password: strong });
+  check("the second sign-in issues nothing new", !two.recoveryCode, String(two.recoveryCode));
+  const stillGood = await auth.resetPassword({
+    email: again, recoveryCode: one.recoveryCode,
+    password: "An0ther!Pass2", confirmPassword: "An0ther!Pass2",
+  });
+  check("so the code from the first sign-in is still the valid one",
+    stillGood.ok === true, stillGood.code || "");
+
+  /* An ordinary account must not have its code quietly replaced.
+
+     The invitation is written through THIS store instance, not the
+     shared helper: the helper talks to a different one, and a sign-up
+     that failed for want of an invitation would make every check below
+     pass for the wrong reason. */
+  const ordinary = at("already.has.one");
+  const { generateInviteCode, hashInviteCode } = await import(new URL("invite.js", LIB3));
+  const ownInvite = generateInviteCode();
+  await store.putInvite(ordinary, {
+    codeHash: await hashInviteCode(ownInvite),
+    issuedAt: new Date().toISOString(),
+  });
+  const made = await auth.signUp({
+    firstName: "Has", lastName: "One", email: ordinary,
+    password: strong, confirmPassword: strong, siteOrigin: BASE,
+    inviteCode: ownInvite,
+  });
+  check("a normal sign-up succeeds and carries a code",
+    made.ok === true && Boolean(made.recoveryCode),
+    (made.code || "") + " " + String(made.recoveryCode));
+  const ordinarySignIn = await auth.signIn({ email: ordinary, password: strong });
+  check("an account that already has a code is not given another",
+    ordinarySignIn.ok === true && !ordinarySignIn.recoveryCode,
+    (ordinarySignIn.code || "") + " " + String(ordinarySignIn.recoveryCode));
+  const originalWorks = await auth.resetPassword({
+    email: ordinary, recoveryCode: made.recoveryCode,
+    password: "An0ther!Pass2", confirmPassword: "An0ther!Pass2",
+  });
+  check("...so the one from sign-up still works", originalWorks.ok === true, originalWorks.code || "");
+
+  /* A failed sign-in proves nothing and must establish nothing. */
+  const guessed = at("wrong.password");
+  await store.createUser({
+    email: guessed, passwordHash: await hashPassword(strong),
+    firstName: "Wr", lastName: "Ong", role: "student", emailVerifiedAt: Date.now(),
+  });
+  const refused = await auth.signIn({ email: guessed, password: "Wr0ng!Password9" });
+  check("a wrong password is still refused",
+    refused.ok === false && refused.code === "INVALID_CREDENTIALS", refused.code);
+  check("...returns no code", !refused.recoveryCode, String(refused.recoveryCode));
+  check("...and stores none either",
+    !(await store.findUserByEmail(guessed)).recoveryCodeHash);
+
+  /* The page has somewhere to show it, or it would be minted and lost. */
+  const pageClient = new Client();
+  const loginPage = await pageClient.fetch("/login");
+  check("the sign-in page can display a recovery code",
+    /id="recovery-code"/.test(loginPage.text) && /id="recovery"/.test(loginPage.text));
+  const resetPage = await pageClient.fetch("/reset");
+  check("the reset page says what to do if you never had one",
+    /never had a recovery code/i.test(resetPage.text));
+}
+
 /* ================= SHIPPED ASSETS ================= */
 section("Shipped assets");
 
